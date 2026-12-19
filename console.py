@@ -1,9 +1,11 @@
 #!/usr/bin/python3
 """ Console Module """
+import ast
 import cmd
+import re
 import sys
 from models.base_model import BaseModel
-from models.__init__ import storage
+from models import storage
 from models.user import User
 from models.place import Place
 from models.state import State
@@ -73,8 +75,8 @@ class HBNBCommand(cmd.Cmd):
                 pline = pline[2].strip()  # pline is now str
                 if pline:
                     # check for *args or **kwargs
-                    if pline[0] is '{' and pline[-1] is'}'\
-                            and type(eval(pline)) is dict:
+                    if pline[0] == '{' and pline[-1] == '}'\
+                            and type(ast.literal_eval(pline)) is dict:
                         _args = pline
                     else:
                         _args = pline.replace(',', '')
@@ -113,23 +115,67 @@ class HBNBCommand(cmd.Cmd):
         """ Overrides the emptyline method of CMD """
         pass
 
+    @staticmethod
+    def parse_param(param):
+        """Parses a parameter of the create command: <key name>=<value>
+
+        Value syntax:
+            String: "<value>" - starts and ends with a double quote, every
+                double quote inside must be escaped with a backslash and the
+                underscores are replaced by spaces
+            Float: <unit>.<decimal> - contains a dot
+            Integer: <number> - default case
+
+        Returns:
+            tuple: (key, value), or None when the parameter is not valid
+        """
+        key, sep, value = param.partition('=')
+        if not sep or not key.isidentifier() or key.startswith('_'):
+            return None
+        if value.startswith('"'):
+            if not re.fullmatch(r'"(?:[^"\\]|\\.)*"', value):
+                return None
+            return key, value[1:-1].replace('\\"', '"').replace('_', ' ')
+        try:
+            if '.' in value:
+                return key, float(value)
+            return key, int(value)
+        except ValueError:
+            return None
+
     def do_create(self, args):
-        """ Create an object of any class"""
+        """ Create an object of any class, with optional parameters
+
+        Usage: create <Class name> <param 1> <param 2> ...
+        with param: <key name>=<value>
+        """
+        args = args.split()
         if not args:
             print("** class name missing **")
             return
-        elif args not in HBNBCommand.classes:
+        elif args[0] not in HBNBCommand.classes:
             print("** class doesn't exist **")
             return
-        new_instance = HBNBCommand.classes[args]()
-        storage.save()
+        kwargs = {}
+        for param in args[1:]:
+            parsed = HBNBCommand.parse_param(param)
+            if parsed is not None:
+                kwargs[parsed[0]] = parsed[1]
+        try:
+            new_instance = HBNBCommand.classes[args[0]](**kwargs)
+            new_instance.save()
+        except Exception as error:
+            error = getattr(error, 'orig', error)
+            print("** can't create instance: {} **".format(error))
+            return
         print(new_instance.id)
-        storage.save()
 
     def help_create(self):
         """ Help information for the create method """
         print("Creates a class of any type")
-        print("[Usage]: create <className>\n")
+        print("[Usage]: create <className> <param 1> <param 2> ...")
+        print("[Param]: <key name>=<value>, a value is a string "
+              "(\"<value>\", _ for spaces), a float (1.5) or an integer (1)\n")
 
     def do_show(self, args):
         """ Method to show an individual object """
@@ -155,7 +201,7 @@ class HBNBCommand(cmd.Cmd):
 
         key = c_name + "." + c_id
         try:
-            print(storage._FileStorage__objects[key])
+            print(storage.all(HBNBCommand.classes[c_name])[key])
         except KeyError:
             print("** no instance found **")
 
@@ -187,10 +233,12 @@ class HBNBCommand(cmd.Cmd):
         key = c_name + "." + c_id
 
         try:
-            del(storage.all()[key])
-            storage.save()
+            obj = storage.all(HBNBCommand.classes[c_name])[key]
         except KeyError:
             print("** no instance found **")
+            return
+        storage.delete(obj)
+        storage.save()
 
     def help_destroy(self):
         """ Help information for the destroy command """
@@ -206,12 +254,11 @@ class HBNBCommand(cmd.Cmd):
             if args not in HBNBCommand.classes:
                 print("** class doesn't exist **")
                 return
-            for k, v in storage._FileStorage__objects.items():
-                if k.split('.')[0] == args:
-                    print_list.append(str(v))
+            objects = storage.all(HBNBCommand.classes[args])
         else:
-            for k, v in storage._FileStorage__objects.items():
-                print_list.append(str(v))
+            objects = storage.all()
+        for obj in objects.values():
+            print_list.append(str(obj))
 
         print(print_list)
 
@@ -223,13 +270,13 @@ class HBNBCommand(cmd.Cmd):
     def do_count(self, args):
         """Count current number of class instances"""
         count = 0
-        for k, v in storage._FileStorage__objects.items():
+        for k in storage.all():
             if args == k.split('.')[0]:
                 count += 1
         print(count)
 
     def help_count(self):
-        """ """
+        """ Help information for the count command """
         print("Usage: count <class_name>")
 
     def do_update(self, args):
@@ -259,20 +306,21 @@ class HBNBCommand(cmd.Cmd):
         key = c_name + "." + c_id
 
         # determine if key is present
-        if key not in storage.all():
+        objects = storage.all(HBNBCommand.classes[c_name])
+        if key not in objects:
             print("** no instance found **")
             return
 
         # first determine if kwargs or args
-        if '{' in args[2] and '}' in args[2] and type(eval(args[2])) is dict:
-            kwargs = eval(args[2])
+        kwargs = HBNBCommand.parse_dict(args[2])
+        if kwargs is not None:
             args = []  # reformat kwargs into list, ex: [<name>, <value>, ...]
             for k, v in kwargs.items():
                 args.append(k)
                 args.append(v)
         else:  # isolate args
             args = args[2]
-            if args and args[0] is '\"':  # check for quoted arg
+            if args and args[0] == '\"':  # check for quoted arg
                 second_quote = args.find('\"', 1)
                 att_name = args[1:second_quote]
                 args = args[second_quote + 1:]
@@ -280,10 +328,10 @@ class HBNBCommand(cmd.Cmd):
             args = args.partition(' ')
 
             # if att_name was not quoted arg
-            if not att_name and args[0] is not ' ':
+            if not att_name and args[0] != ' ':
                 att_name = args[0]
             # check for quoted val arg
-            if args[2] and args[2][0] is '\"':
+            if args[2] and args[2][0] == '\"':
                 att_val = args[2][1:args[2].find('\"', 1)]
 
             # if att_val was not quoted arg
@@ -292,8 +340,8 @@ class HBNBCommand(cmd.Cmd):
 
             args = [att_name, att_val]
 
-        # retrieve dictionary of current objects
-        new_dict = storage.all()[key]
+        # retrieve the object to update
+        new_dict = objects[key]
 
         # iterate through attr names and values
         for i, att_name in enumerate(args):
@@ -303,22 +351,38 @@ class HBNBCommand(cmd.Cmd):
                 if not att_name:  # check for att_name
                     print("** attribute name missing **")
                     return
-                if not att_val:  # check for att_value
+                if att_val == '':  # check for att_value
                     print("** value missing **")
                     return
                 # type cast as necessary
                 if att_name in HBNBCommand.types:
-                    att_val = HBNBCommand.types[att_name](att_val)
+                    try:
+                        att_val = HBNBCommand.types[att_name](att_val)
+                    except (TypeError, ValueError):
+                        print("** invalid value **")
+                        return
 
-                # update dictionary with name, value pair
-                new_dict.__dict__.update({att_name: att_val})
+                # update the instance with the name, value pair
+                setattr(new_dict, att_name, att_val)
 
         new_dict.save()  # save updates to file
+
+    @staticmethod
+    def parse_dict(text):
+        """Returns the dictionary written in text, None if there is none"""
+        if '{' not in text or '}' not in text:
+            return None
+        try:
+            result = ast.literal_eval(text)
+        except (ValueError, SyntaxError):
+            return None
+        return result if type(result) is dict else None
 
     def help_update(self):
         """ Help information for the update class """
         print("Updates an object with new information")
         print("Usage: update <className> <id> <attName> <attVal>\n")
+
 
 if __name__ == "__main__":
     HBNBCommand().cmdloop()

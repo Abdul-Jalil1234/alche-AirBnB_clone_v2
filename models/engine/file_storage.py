@@ -8,22 +8,39 @@ class FileStorage:
     __file_path = 'file.json'
     __objects = {}
 
-    def all(self):
-        """Returns a dictionary of models currently in storage"""
-        return FileStorage.__objects
+    def all(self, cls=None):
+        """Returns a dictionary of models currently in storage
+
+        Args:
+            cls (class or str): optional, only the objects of this class (or
+                of the class with this name) are returned
+        """
+        if cls is None:
+            return FileStorage.__objects
+        name = cls if isinstance(cls, str) else cls.__name__
+        return {key: obj for key, obj in FileStorage.__objects.items()
+                if type(obj).__name__ == name}
 
     def new(self, obj):
         """Adds new object to storage dictionary"""
-        self.all().update({obj.to_dict()['__class__'] + '.' + obj.id: obj})
+        key = '{}.{}'.format(type(obj).__name__, obj.id)
+        FileStorage.__objects[key] = obj
 
     def save(self):
         """Saves storage dictionary to file"""
         with open(FileStorage.__file_path, 'w') as f:
             temp = {}
-            temp.update(FileStorage.__objects)
-            for key, val in temp.items():
+            for key, val in FileStorage.__objects.items():
                 temp[key] = val.to_dict()
             json.dump(temp, f)
+
+    def delete(self, obj=None):
+        """Deletes obj from __objects if it is inside, does nothing if obj
+        is None"""
+        if obj is None:
+            return
+        key = '{}.{}'.format(type(obj).__name__, obj.id)
+        FileStorage.__objects.pop(key, None)
 
     def reload(self):
         """Loads storage dictionary from file"""
@@ -45,6 +62,6 @@ class FileStorage:
             with open(FileStorage.__file_path, 'r') as f:
                 temp = json.load(f)
                 for key, val in temp.items():
-                        self.all()[key] = classes[val['__class__']](**val)
+                    self.all()[key] = classes[val['__class__']](**val)
         except FileNotFoundError:
             pass
