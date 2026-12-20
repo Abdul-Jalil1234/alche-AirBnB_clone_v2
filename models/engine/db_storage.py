@@ -92,3 +92,6 @@ class DBStorage:
     def close(self):
         """Closes the current database session"""
         self.__session.remove()
+    def close(self):
+        """Call remove() on the private session attribute to end the session."""
+        self.__session.remove()
