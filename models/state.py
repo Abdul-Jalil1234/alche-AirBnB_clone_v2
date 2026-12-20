@@ -25,5 +25,6 @@ class State(BaseModel, Base):
                 list: the City instances with state_id equal to State.id
             """
             from models import storage
-            return [city for city in storage.all('City').values()
-                    if city.state_id == self.id]
+            from models.city import City
+            return [city for city in storage.all().values()
+                    if isinstance(city, City) and city.state_id == self.id]
